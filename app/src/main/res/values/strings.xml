@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Linda Mayai Incubator App</string>
+    <string name="app_tagline">Developed by Eng John Kuira • VoltGo Team</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_batches">Batches</string>
+    <string name="nav_service">Service</string>
+    <string name="nav_market">Market</string>
+    <string name="nav_power">Power</string>
+    <string name="nav_learn">Learn</string>
+    <string name="nav_account">Account</string>
+    <string name="reminder_channel_name">Incubation Reminders</string>
+    <string name="reminder_channel_desc">Offline alerts for egg turning, candling, lockdown, and hatch day.</string>
+    <string name="power_channel_name">Power Disruption Alerts</string>
+    <string name="power_channel_desc">Alerts advising farmers to prepare backup heat and power.</string>
+    <string name="cd_app_logo">VoltGo Systems logo</string>
+    <string name="cd_hero_banner">VoltGo Systems poultry incubator hatchery</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_add_batch">Start new incubation batch</string>
+    <string name="cd_sync_now">Sync with cloud</string>
+    <string name="cd_share_media">Share story media</string>
+</resources>

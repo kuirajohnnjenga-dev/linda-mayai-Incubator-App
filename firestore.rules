@@ -1,0 +1,572 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'kuirajohnnjenga@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidFarmerProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.farmName is string && data.farmName.size() <= 80 &&
+             data.county is string && data.county.size() <= 60 &&
+             data.kplcRegion is string && data.kplcRegion.size() <= 40 &&
+             data.planType in ['FREE_OWNER', 'MONTHLY_300', 'TRIAL'] &&
+             data.planStatus in ['ACTIVE', 'PENDING_PAYMENT', 'EXPIRED'] &&
+             data.monthlyFeeKsh is int && data.monthlyFeeKsh >= 0 && data.monthlyFeeKsh <= 10000 &&
+             data.machineSerial is string && data.machineSerial.size() <= 40 &&
+             data.machineVerified is bool &&
+             data.smsPhone is string && data.smsPhone.size() <= 24 &&
+             data.focusedBatchId is string && data.focusedBatchId.size() <= 128 &&
+             data.waterReminderEnabled is bool &&
+             data.waterReminderHour is int && data.waterReminderHour >= 0 && data.waterReminderHour <= 23 &&
+             data.waterReminderMinute is int && data.waterReminderMinute >= 0 && data.waterReminderMinute <= 59 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidIncubationBatch(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.batchName is string && data.batchName.size() >= 1 && data.batchName.size() <= 80 &&
+             data.speciesId is string && data.speciesId.size() >= 1 && data.speciesId.size() <= 40 &&
+             data.speciesName is string && data.speciesName.size() >= 1 && data.speciesName.size() <= 60 &&
+             data.eggCount is int && data.eggCount >= 1 && data.eggCount <= 50000 &&
+             data.startEpochDay is int && data.startEpochDay >= 1 && data.startEpochDay <= 100000 &&
+             data.totalDays is int && data.totalDays >= 10 && data.totalDays <= 45 &&
+             data.lockdownDay is int && data.lockdownDay >= 5 && data.lockdownDay <= 44 &&
+             data.targetTempC is number && data.targetTempC >= 34.0 && data.targetTempC <= 41.0 &&
+             data.targetHumidityPct is int && data.targetHumidityPct >= 25 && data.targetHumidityPct <= 95 &&
+             data.lockdownHumidityPct is int && data.lockdownHumidityPct >= 40 && data.lockdownHumidityPct <= 98 &&
+             data.currentStatus in ['INCUBATING', 'LOCKDOWN', 'HATCHED', 'CANCELLED'] &&
+             data.hatchedCount is int && data.hatchedCount >= 0 && data.hatchedCount <= 50000 &&
+             data.machineLabel is string && data.machineLabel.size() <= 60 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.completedMilestones is string && data.completedMilestones.size() <= 400 &&
+             data.remindersEnabled is bool &&
+             data.lockdownConfirmed is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPowerLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.area is string && data.area.size() >= 1 && data.area.size() <= 80 &&
+             data.severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+             data.source in ['DEVICE_SENSOR', 'FARMER_REPORT', 'KPLC_SCHEDULED'] &&
+             data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 10080 &&
+             data.backupUsed is string && data.backupUsed.size() <= 80 &&
+             data.adviceNote is string && data.adviceNote.size() <= 300 &&
+             data.resolved is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMarketingStory(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.caption is string && data.caption.size() <= 400 &&
+             data.mediaType in ['PHOTO', 'VIDEO'] &&
+             data.speciesName is string && data.speciesName.size() <= 60 &&
+             data.hatchRatePct is int && data.hatchRatePct >= 0 && data.hatchRatePct <= 100 &&
+             data.localUri is string && data.localUri.size() <= 500 &&
+             data.shareConsent is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRepairRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 40 &&
+             data.issueCategory is string && data.issueCategory.size() >= 1 && data.issueCategory.size() <= 60 &&
+             data.startedDescription is string && data.startedDescription.size() >= 1 && data.startedDescription.size() <= 500 &&
+             data.mediaType in ['NONE', 'PHOTO', 'VIDEO'] &&
+             data.localUri is string && data.localUri.size() <= 500 &&
+             data.requestStatus in ['OPEN', 'IN_PROGRESS', 'FIXED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidServiceOrder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.orderType in ['SPARE_PART', 'INCUBATOR', 'POULTRY_EQUIPMENT', 'BACKUP_POWER', 'EGGS', 'TECHNICIAN'] &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 5000 &&
+             data.unitPriceKsh is int && data.unitPriceKsh >= 0 && data.unitPriceKsh <= 1000000 &&
+             data.totalKsh is int && data.totalKsh >= 0 && data.totalKsh <= 50000000 &&
+             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 24 &&
+             data.location is string && data.location.size() >= 1 && data.location.size() <= 80 &&
+             data.invoiceNumber is string && data.invoiceNumber.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.orderStatus in ['PENDING', 'CONFIRMED', 'DELIVERED', 'CANCELLED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppConfig(data) {
+      return data.commissionRatePct is int && data.commissionRatePct >= 0 && data.commissionRatePct <= 50 &&
+             data.freeListingLimit is int && data.freeListingLimit >= 0 && data.freeListingLimit <= 100 &&
+             data.paidListingFeeKsh is int && data.paidListingFeeKsh >= 0 && data.paidListingFeeKsh <= 100000 &&
+             data.mpesaPaybill is string && data.mpesaPaybill.size() <= 40 &&
+             data.mpesaAccountPrefix is string && data.mpesaAccountPrefix.size() <= 30 &&
+             data.supportWhatsapp is string && data.supportWhatsapp.size() <= 30 &&
+             data.supportEmail is string && data.supportEmail.size() <= 120 &&
+             data.paymentInstructions is string && data.paymentInstructions.size() <= 1200 &&
+             data.brokerTerms is string && data.brokerTerms.size() <= 1200 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCatalogItem(data) {
+      return data.category in ['SPARE_PART', 'INCUBATOR', 'POULTRY_EQUIPMENT', 'BACKUP_POWER', 'EGGS', 'TECHNICIAN'] &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.swName is string && data.swName.size() <= 100 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 30 &&
+             data.priceKsh is int && data.priceKsh >= 0 && data.priceKsh <= 10000000 &&
+             data.stockQty is int && data.stockQty >= 0 && data.stockQty <= 1000000 &&
+             data.isActive is bool &&
+             data.imageUrl is string && data.imageUrl.size() <= 500 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidKplcNotice(data) {
+      return data.region is string && data.region.size() >= 1 && data.region.size() <= 60 &&
+             data.county is string && data.county.size() <= 60 &&
+             data.area is string && data.area.size() >= 1 && data.area.size() <= 120 &&
+             data.disruptionDate is string && data.disruptionDate.size() >= 1 && data.disruptionDate.size() <= 40 &&
+             data.timeWindow is string && data.timeWindow.size() >= 1 && data.timeWindow.size() <= 60 &&
+             data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 10080 &&
+             data.affectedLocations is string && data.affectedLocations.size() <= 1000 &&
+             data.adviceNote is string && data.adviceNote.size() <= 500 &&
+             data.sourcePdfName is string && data.sourcePdfName.size() <= 180 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // Public brokered marketplace listing — ZERO seller phone/name/email PII allowed here!
+    function isValidMarketListing(data) {
+      return data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             data.svDisplayLabel is string && data.svDisplayLabel.size() >= 1 && data.svDisplayLabel.size() <= 60 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+             data.category in ['INCUBATOR', 'CHICKS', 'EGGS', 'BIRDS', 'EQUIPMENT', 'FEED', 'PRODUCE'] &&
+             data.priceKsh is int && data.priceKsh >= 1 && data.priceKsh <= 50000000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+             data.county is string && data.county.size() >= 1 && data.county.size() <= 60 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.localPhotoUri is string && data.localPhotoUri.size() <= 500 &&
+             data.status in ['PENDING_VERIFICATION', 'ACTIVE', 'REJECTED', 'SOLD'] &&
+             data.isVerifiedBySv is bool &&
+             data.isFreeQuotaSlot is bool &&
+             data.listingFeeRef is string && data.listingFeeRef.size() <= 60 &&
+             data.viewCount is int && data.viewCount >= 0 && data.viewCount <= 100000000 &&
+             data.sellerHasPrivateContact is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMarketListingPrivate(data) {
+      return data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128 &&
+             data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             data.sellerName is string && data.sellerName.size() <= 80 &&
+             data.sellerPhone is string && data.sellerPhone.size() <= 24 &&
+             data.sellerEmail is string && data.sellerEmail.size() <= 120 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMarketInquiry(data) {
+      return data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128 &&
+             data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 120 &&
+             data.listingPriceKsh is int && data.listingPriceKsh >= 1 && data.listingPriceKsh <= 50000000 &&
+             data.buyerId is string && data.buyerId.size() >= 1 && data.buyerId.size() <= 128 &&
+             data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80 &&
+             data.buyerPhone is string && data.buyerPhone.size() >= 6 && data.buyerPhone.size() <= 24 &&
+             data.buyerLocation is string && data.buyerLocation.size() >= 1 && data.buyerLocation.size() <= 80 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 100000 &&
+             data.grossTotalKsh is int && data.grossTotalKsh >= 1 && data.grossTotalKsh <= 500000000 &&
+             data.commissionRatePct is int && data.commissionRatePct >= 0 && data.commissionRatePct <= 50 &&
+             data.commissionKsh is int && data.commissionKsh >= 0 && data.commissionKsh <= 250000000 &&
+             data.sellerPayoutKsh is int && data.sellerPayoutKsh >= 0 && data.sellerPayoutKsh <= 500000000 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.status in ['NEW', 'CONTACTED', 'PAYMENT_PENDING', 'PAID', 'DELIVERED', 'CANCELLED'] &&
+             data.mpesaReceipt is string && data.mpesaReceipt.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Dynamic server config (commission, free listing limit, M-Pesa instructions)
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(configId) && isValidAppConfig(incoming());
+      allow delete: if false;
+    }
+
+    // Dynamic Spare Parts / Eggs / Technician Catalog (managed by Admin / Django)
+    match /serviceCatalog/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(itemId) && isValidCatalogItem(incoming());
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // Regional KPLC Outage Notices (uploaded via Admin / Django PDF pipeline)
+    match /kplcNotices/{noticeId} {
+      allow get: if isSignedIn() && isValidId(noticeId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(noticeId) && isValidKplcNotice(incoming());
+      allow delete: if isAdmin() && isValidId(noticeId);
+    }
+
+    // Brokered Marketplace (Public listings strictly WITHOUT seller contact PII)
+    match /marketListings/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       incoming().sellerId == request.auth.uid &&
+                       (isAdmin() || (incoming().status == 'PENDING_VERIFICATION' && incoming().isVerifiedBySv == false)) &&
+                       incoming().viewCount == 0 &&
+                       incoming().keys().hasAll([
+                         'sellerId', 'svDisplayLabel', 'title', 'category',
+                         'priceKsh', 'unit', 'county', 'description',
+                         'localPhotoUri', 'status', 'isVerifiedBySv',
+                         'isFreeQuotaSlot', 'listingFeeRef', 'viewCount',
+                         'sellerHasPrivateContact', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'sellerId', 'svDisplayLabel', 'title', 'category',
+                         'priceKsh', 'unit', 'county', 'description',
+                         'localPhotoUri', 'status', 'isVerifiedBySv',
+                         'isFreeQuotaSlot', 'listingFeeRef', 'viewCount',
+                         'sellerHasPrivateContact', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMarketListing(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       (
+                         // Any signed-in buyer may increment viewCount by exactly 1
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['viewCount']) &&
+                           incoming().viewCount is int &&
+                           incoming().viewCount == existing().viewCount + 1
+                         ) ||
+                         // Admin can verify, approve, reject, mark sold, or update any field
+                         (
+                           isAdmin() &&
+                           incoming().sellerId == existing().sellerId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidMarketListing(incoming())
+                         ) ||
+                         // Seller may edit own listing details or mark as SOLD (cannot self-verify!)
+                         (
+                           existing().sellerId == request.auth.uid &&
+                           incoming().sellerId == existing().sellerId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().isVerifiedBySv == existing().isVerifiedBySv &&
+                           (incoming().status == existing().status || incoming().status == 'SOLD') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'priceKsh', 'unit', 'county', 'description',
+                             'localPhotoUri', 'status', 'listingFeeRef',
+                             'sellerHasPrivateContact', 'updatedAt'
+                           ]) &&
+                           isValidMarketListing(incoming())
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       (existing().sellerId == request.auth.uid || isAdmin());
+    }
+
+    // Private seller contact details — NEVER readable by other farmers/buyers
+    match /marketListingPrivate/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId) && (existing().sellerId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       incoming().listingId == listingId &&
+                       incoming().sellerId == request.auth.uid &&
+                       incoming().keys().hasOnly([
+                         'listingId', 'sellerId', 'sellerName', 'sellerPhone', 'sellerEmail', 'updatedAt'
+                       ]) &&
+                       isValidMarketListingPrivate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       (existing().sellerId == request.auth.uid || isAdmin()) &&
+                       incoming().listingId == existing().listingId &&
+                       incoming().sellerId == existing().sellerId &&
+                       isValidMarketListingPrivate(incoming());
+
+      allow delete: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       (existing().sellerId == request.auth.uid || isAdmin());
+    }
+
+    // Buyer "I'm Interested" inquiries — visible only to buyer and Admin
+    match /marketInquiries/{inquiryId} {
+      allow get: if isSignedIn() && isValidId(inquiryId) && (existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.buyerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(inquiryId) &&
+                       incoming().buyerId == request.auth.uid &&
+                       incoming().status == 'NEW' &&
+                       incoming().keys().hasOnly([
+                         'listingId', 'listingTitle', 'listingPriceKsh', 'buyerId',
+                         'buyerName', 'buyerPhone', 'buyerLocation', 'quantity',
+                         'grossTotalKsh', 'commissionRatePct', 'commissionKsh',
+                         'sellerPayoutKsh', 'notes', 'status', 'mpesaReceipt',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMarketInquiry(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(inquiryId) &&
+                       incoming().buyerId == existing().buyerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidMarketInquiry(incoming());
+
+      allow delete: if isAdmin() && isValidId(inquiryId);
+    }
+
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'farmName', 'county', 'kplcRegion',
+                         'planType', 'planStatus', 'monthlyFeeKsh',
+                         'machineSerial', 'machineVerified', 'smsPhone',
+                         'focusedBatchId', 'waterReminderEnabled', 'waterReminderHour', 'waterReminderMinute',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'farmName', 'county', 'kplcRegion',
+                         'planType', 'planStatus', 'monthlyFeeKsh',
+                         'machineSerial', 'machineVerified', 'smsPhone',
+                         'focusedBatchId', 'waterReminderEnabled', 'waterReminderHour', 'waterReminderMinute',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFarmerProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidFarmerProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'farmName', 'county', 'kplcRegion',
+                         'planType', 'planStatus', 'monthlyFeeKsh',
+                         'machineSerial', 'machineVerified', 'smsPhone',
+                         'focusedBatchId', 'waterReminderEnabled', 'waterReminderHour', 'waterReminderMinute',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /batches/{batchId} {
+        allow get: if isOwner(userId) && isValidId(batchId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(batchId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'batchName', 'speciesId', 'speciesName',
+                           'eggCount', 'startEpochDay', 'totalDays', 'lockdownDay',
+                           'targetTempC', 'targetHumidityPct', 'lockdownHumidityPct',
+                           'currentStatus', 'hatchedCount', 'machineLabel',
+                           'notes', 'completedMilestones', 'remindersEnabled',
+                           'lockdownConfirmed', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'batchName', 'speciesId', 'speciesName',
+                           'eggCount', 'startEpochDay', 'totalDays', 'lockdownDay',
+                           'targetTempC', 'targetHumidityPct', 'lockdownHumidityPct',
+                           'currentStatus', 'hatchedCount', 'machineLabel',
+                           'notes', 'completedMilestones', 'remindersEnabled',
+                           'lockdownConfirmed', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidIncubationBatch(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(batchId) &&
+                         isValidIncubationBatch(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'batchName', 'eggCount', 'currentStatus', 'hatchedCount',
+                           'machineLabel', 'notes', 'completedMilestones',
+                           'remindersEnabled', 'lockdownConfirmed', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(batchId);
+      }
+
+      match /powerLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'area', 'severity', 'source',
+                           'durationMinutes', 'backupUsed', 'adviceNote',
+                           'resolved', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'area', 'severity', 'source',
+                           'durationMinutes', 'backupUsed', 'adviceNote',
+                           'resolved', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPowerLog(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         isValidPowerLog(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'area', 'severity', 'durationMinutes',
+                           'backupUsed', 'adviceNote', 'resolved', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /marketingStories/{storyId} {
+        allow get: if isOwner(userId) && isValidId(storyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(storyId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'caption', 'mediaType',
+                           'speciesName', 'hatchRatePct', 'localUri',
+                           'shareConsent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'caption', 'mediaType',
+                           'speciesName', 'hatchRatePct', 'localUri',
+                           'shareConsent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidMarketingStory(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(storyId) &&
+                         isValidMarketingStory(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'caption', 'hatchRatePct', 'shareConsent', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(storyId);
+      }
+
+      match /repairRequests/{requestId} {
+        allow get: if isOwner(userId) && isValidId(requestId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(requestId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'invoiceNumber', 'issueCategory',
+                           'startedDescription', 'mediaType', 'localUri',
+                           'requestStatus', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'invoiceNumber', 'issueCategory',
+                           'startedDescription', 'mediaType', 'localUri',
+                           'requestStatus', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidRepairRequest(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(requestId) &&
+                         isValidRepairRequest(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'issueCategory', 'startedDescription', 'mediaType',
+                           'localUri', 'requestStatus', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(requestId);
+      }
+
+      match /serviceOrders/{orderId} {
+        allow get: if isOwner(userId) && isValidId(orderId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(orderId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'orderType', 'itemName', 'quantity',
+                           'unitPriceKsh', 'totalKsh', 'phone', 'location',
+                           'invoiceNumber', 'notes', 'orderStatus',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'orderType', 'itemName', 'quantity',
+                           'unitPriceKsh', 'totalKsh', 'phone', 'location',
+                           'invoiceNumber', 'notes', 'orderStatus',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidServiceOrder(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(orderId) &&
+                         isValidServiceOrder(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'quantity', 'totalKsh', 'phone', 'location',
+                           'notes', 'orderStatus', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(orderId);
+      }
+    }
+  }
+}

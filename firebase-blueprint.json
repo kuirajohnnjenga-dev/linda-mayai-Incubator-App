@@ -1,0 +1,117 @@
+{
+  "entities": {
+    "FarmerProfile": {
+      "title": "FarmerProfile",
+      "description": "Farmer account, WhatsApp + invoice verification, KPLC region, daily water reminder time, focused batch, and subscription status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "farmName": { "type": "string" },
+        "county": { "type": "string" },
+        "kplcRegion": { "type": "string" },
+        "planType": { "type": "string", "enum": ["FREE_OWNER", "MONTHLY_300", "TRIAL"] },
+        "planStatus": { "type": "string", "enum": ["ACTIVE", "PENDING_PAYMENT", "EXPIRED"] },
+        "monthlyFeeKsh": { "type": "integer" },
+        "machineSerial": { "type": "string" },
+        "machineVerified": { "type": "boolean" },
+        "smsPhone": { "type": "string" },
+        "focusedBatchId": { "type": "string" },
+        "waterReminderEnabled": { "type": "boolean" },
+        "waterReminderHour": { "type": "integer" },
+        "waterReminderMinute": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "farmName", "county", "kplcRegion", "planType", "planStatus", "monthlyFeeKsh", "machineSerial", "machineVerified", "smsPhone", "focusedBatchId", "waterReminderEnabled", "waterReminderHour", "waterReminderMinute", "createdAt", "updatedAt"]
+    },
+    "IncubationBatch": {
+      "title": "IncubationBatch",
+      "description": "Tracked incubation batch mirrored between offline Room DB and remote Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "batchName": { "type": "string" },
+        "speciesId": { "type": "string" },
+        "speciesName": { "type": "string" },
+        "eggCount": { "type": "integer" },
+        "startEpochDay": { "type": "integer" },
+        "totalDays": { "type": "integer" },
+        "lockdownDay": { "type": "integer" },
+        "targetTempC": { "type": "number" },
+        "targetHumidityPct": { "type": "integer" },
+        "lockdownHumidityPct": { "type": "integer" },
+        "currentStatus": { "type": "string", "enum": ["INCUBATING", "LOCKDOWN", "HATCHED", "CANCELLED"] },
+        "hatchedCount": { "type": "integer" },
+        "machineLabel": { "type": "string" },
+        "notes": { "type": "string" },
+        "completedMilestones": { "type": "string" },
+        "remindersEnabled": { "type": "boolean" },
+        "lockdownConfirmed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "batchName", "speciesId", "speciesName", "eggCount", "startEpochDay", "totalDays", "lockdownDay", "targetTempC", "targetHumidityPct", "lockdownHumidityPct", "currentStatus", "hatchedCount", "machineLabel", "notes", "completedMilestones", "remindersEnabled", "lockdownConfirmed", "createdAt", "updatedAt"]
+    },
+    "PowerLog": {
+      "title": "PowerLog",
+      "description": "Power disruption alert and scheduled KPLC outage log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "area": { "type": "string" },
+        "severity": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "source": { "type": "string", "enum": ["DEVICE_SENSOR", "FARMER_REPORT", "KPLC_SCHEDULED"] },
+        "durationMinutes": { "type": "integer" },
+        "backupUsed": { "type": "string" },
+        "adviceNote": { "type": "string" },
+        "resolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "area", "severity", "source", "durationMinutes", "backupUsed", "adviceNote", "resolved", "createdAt", "updatedAt"]
+    },
+    "MarketingStory": {
+      "title": "MarketingStory",
+      "description": "Farmer-captured photo or video showcase metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO"] },
+        "speciesName": { "type": "string" },
+        "hatchRatePct": { "type": "integer" },
+        "localUri": { "type": "string" },
+        "shareConsent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "caption", "mediaType", "speciesName", "hatchRatePct", "localUri", "shareConsent", "createdAt", "updatedAt"]
+    },
+    "RepairRequest": {
+      "title": "RepairRequest",
+      "description": "Farmer incubator repair request with invoice number, issue summary, and local media reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "issueCategory": { "type": "string" },
+        "startedDescription": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["NONE", "PHOTO", "VIDEO"] },
+        "localUri": { "type": "string" },
+        "requestStatus": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "FIXED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "invoiceNumber", "issueCategory", "startedDescription", "mediaType", "localUri", "requestStatus", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/FarmerProfile" }, "description": "Farmer account profile." },
+    "/users/{userId}/batches/{batchId}": { "schema": { "$ref": "#/entities/IncubationBatch" }, "description": "Incubation batches." },
+    "/users/{userId}/powerLogs/{logId}": { "schema": { "$ref": "#/entities/PowerLog" }, "description": "Power outage logs." },
+    "/users/{userId}/marketingStories/{storyId}": { "schema": { "$ref": "#/entities/MarketingStory" }, "description": "Marketing stories." },
+    "/users/{userId}/repairRequests/{requestId}": { "schema": { "$ref": "#/entities/RepairRequest" }, "description": "Repair requests." }
+  }
+}

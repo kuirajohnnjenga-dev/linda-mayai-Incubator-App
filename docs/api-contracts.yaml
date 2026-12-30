@@ -1,0 +1,1208 @@
+openapi: 3.1.0
+info:
+  title: Linda Mayai Incubator App — Django Hatch & External API
+  version: 2.5.0
+  description: |
+    Unified API contract linking the **Linda Mayai Incubator App** (by **VoltGo Systems** — Eng John Kuira, VoltGo Team)
+    to the **Django `hatch` shop app** (`~/kilimo`, mounted at `path("api/v1/", include("hatch.urls"))`),
+    plus daily KPLC scheduled power interruption polling, live News feed, and WhatsApp OTP authentication.
+
+    **Pure Farmer Node Architecture (Django Is the Sole Verification Authority):**
+    - Base URL is set **before app build** via `BuildConfig.SERVER_BASE_URL`
+      (`-PSERVER_BASE_URL=...` or `SERVER_BASE_URL` env var, defaulting to
+      `https://keeping-mayor-demanding-malpractice.trycloudflare.com/`). Runtime URL editing is disabled.
+    - **Headers sent by Android:** `Accept: application/json`, `X-Client-Platform: android`, and
+      `Authorization: Bearer <accessToken>` on all requests while the 30-day session is valid.
+    - **Primary Auth — WhatsApp OTP:** Both existing users (`LOGIN_OTP`, sending blank `display_name`/`county` —
+      server MUST NOT overwrite existing profile fields) and new users (`CREATE_ACCOUNT`, sending `display_name`,
+      `county`, optional `farm_name`) authenticate via `POST /api/v1/auth/whatsapp-otp/request` and `/verify`.
+      The user's 4–6 digit local quick-unlock PIN is hashed locally on device and is **never** sent to Django.
+      Legacy `phone-login` and passkey endpoints are hidden/deprecated.
+    - **30-Day Monthly Expiry:** Client honors `expires_at` / `expires_in_seconds` (capped at 30 days / 2,592,000s)
+      and requires fresh WhatsApp OTP verification after expiry.
+    - **4-Tab Market UI:**
+      - Tab 0 (`Incubators & Spares`): Official VoltGo products from `GET /api/v1/products?include_backups=true&is_poultry=true`;
+        orders submit in-place directly to `POST /api/v1/orders`.
+      - Tab 1 (`Farmers Market`): Only Django-approved `ACTIVE` listings (PII-stripped); inquiries submit to `POST /api/v1/market/inquiries/`.
+      - Tab 2 (`My Postings`): Farmer's own listings from `GET /api/v1/market/listings/?mine=true` — **MUST** return ALL statuses
+        (`PENDING_VERIFICATION`, `ACTIVE`, `REJECTED`, `SOLD`).
+      - Tab 3 (`My Orders`): Shop orders from `GET /api/v1/orders` (with receipt viewer via `GET /api/v1/receipts/{invoiceNumber}`)
+        plus Farmers Market inquiries.
+    - **Direct Django Orders (No Manual WhatsApp Sharing):** Real purchases from both Service → Order and Market Tab 1
+      submit directly to `POST /api/v1/orders` and MUST appear in Django Admin → Invoices/Orders. Server MUST upsert
+      idempotently by `client_order_id`. Unsent offline orders stay marked `OFFLINE • NOT ON DJANGO` with a **Retry Upload** button.
+    - **Bare JSON Array Rule:** `GET /api/v1/products`, `GET /api/v1/orders`, `GET /api/v1/market/listings/`,
+      `GET /api/v1/admin/market/listings/`, and `GET /api/v1/news` **MUST** return a top-level JSON array `[...]`,
+      NOT an object wrapper like `{"products": [...]}`.
+    - **Nullable Media URLs:** `image_url`, `photo_url`, `machine_photo_url`, and `old_part_photo_url` must be a valid
+      HTTPS URL, relative `/media/...` path, or `null`/omitted — never literal `"null"` or `"none"` strings.
+    - **Exact Trailing Slashes:** Match each endpoint path strictly (NO trailing slash on auth/products/orders/receipts/kplc/news;
+      trailing slash REQUIRED on market/admin/sync endpoints).
+    - **Sync Push/Pull:** `POST /api/v1/sync/push/` sends `node_id` and max 500 items per list (`batches`, `power_logs`,
+      `repair_requests`, `service_orders`, `market_inquiries`) and expects `rejected_positions` (map of list name to
+      0-based integer indices). `market_listings` are uploaded via `POST /api/v1/market/listings/`, not `sync/push/`.
+      `GET /api/v1/sync/pull/?since=` returns saved records merged without overwriting unsynced local rows.
+    - Outages use `GET /api/v1/kplc/regions` and `GET /api/v1/kplc/interruptions`; news uses `GET /api/v1/news`.
+servers:
+  - url: https://keeping-mayor-demanding-malpractice.trycloudflare.com
+    description: Default build-time SERVER_BASE_URL (override via -PSERVER_BASE_URL or env var before build)
+
+security:
+  - BearerAuth: []
+
+paths:
+  # --- Primary Authentication (WhatsApp OTP) & Session Renewal ---
+  /api/v1/auth/whatsapp-otp/request:
+    post:
+      summary: "[PRIMARY] Request a one-time WhatsApp login/registration code"
+      description: |
+        No trailing slash. Used for both **Existing User Login** and **New User Registration** (no invoice required).
+        Android sends `{ "phone", "device_id", "deviceIdCamel" }` and accepts snake_case or camelCase response keys.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsappOtpRequest"
+      responses:
+        "200":
+          description: OTP dispatched via WhatsApp
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsappOtpRequestResponse"
+        "400":
+          description: Invalid phone number
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "429":
+          description: Too many OTP requests (rate limited)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  /api/v1/auth/whatsapp-otp/verify:
+    post:
+      summary: "[PRIMARY] Verify WhatsApp OTP code and issue 30-day session tokens"
+      description: |
+        No trailing slash. Serves two Android auth modes:
+        - **Existing User Login (`LOGIN_OTP`):** sends `challenge_id`, `code`, `phone`, `device_id` with
+          `display_name: ""` and `county: ""`. **CRITICAL:** When `display_name`/`county`/`farm_name` are empty,
+          Django MUST preserve the user's existing saved profile fields and NOT overwrite them with blanks.
+        - **New User Registration (`CREATE_ACCOUNT`):** sends `challenge_id`, `code`, `phone`, `device_id`,
+          `display_name`, `county`, and optional `farm_name`. The user's local quick-unlock PIN is hashed on-device
+          only and is **never** transmitted to Django.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsappOtpVerifyRequest"
+      responses:
+        "200":
+          description: Authenticated customer session (valid up to 30 days)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          description: Invalid/expired challenge or OTP code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Verification failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  /api/v1/auth/token/refresh:
+    post:
+      summary: Renew expired Bearer access token (within 30-day WhatsApp verification window)
+      description: No trailing slash. Android sends both `refreshToken` and `refresh` (SimpleJWT alias).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRefreshRequest"
+      responses:
+        "200":
+          description: Fresh accessToken (and optionally rotated refreshToken)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          description: Invalid, revoked, or monthly-expired refresh token (forces WhatsApp OTP re-verification)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  /api/v1/auth/phone-login:
+    post:
+      deprecated: true
+      summary: "[Deprecated / Hidden in UI] Legacy phone + invoice number login"
+      description: Replaced by WhatsApp OTP (`/api/v1/auth/whatsapp-otp/request` and `/verify`). Kept for legacy compatibility only.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PhoneInvoiceLoginRequest"
+      responses:
+        "200":
+          description: Authenticated customer session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          description: Invalid phone or invoice number
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  /api/v1/auth/passkey/challenge:
+    post:
+      deprecated: true
+      summary: "[Deprecated / Hidden in UI] Request a WebAuthn passkey authentication challenge"
+      description: Hidden in the Android UI in favor of WhatsApp OTP verification.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyChallengeRequest"
+      responses:
+        "200":
+          description: Passkey challenge
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyChallengeResponse"
+
+  /api/v1/auth/passkey/verify:
+    post:
+      deprecated: true
+      summary: "[Deprecated / Hidden in UI] Verify a signed WebAuthn passkey assertion"
+      description: Hidden in the Android UI in favor of WhatsApp OTP verification.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyVerifyRequest"
+      responses:
+        "200":
+          description: Authenticated session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+
+  # --- Django Hatch Shop Products (Poultry, Incubators, Feeds, Drinkers/Feeders, Power/Solar Backups) ---
+  /api/v1/products:
+    get:
+      summary: List poultry, incubator, drinkers/feeders, feeds, spare parts, eggs, and power/solar backup products
+      description: |
+        No trailing slash. **MUST return a bare JSON array `[...]`** (NOT `{ "products": [...] }`).
+        Populates both **Service → Order** and **Market Tab 1 (Incubators & Spares)** and replaces the local Room cache atomically.
+        Items with `is_poultry: false` and `is_backup_power: false` are excluded from display.
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [INCUBATOR, SPARE_PART, DRINKERS_FEEDERS, FEEDS, POULTRY_EQUIPMENT, BACKUP_POWER, EGGS, TECHNICIAN]
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            example: drinker
+        - name: include_backups
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+        - name: is_poultry
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+          description: Filters to poultry-relevant catalog items (backup power items remain included when include_backups=true).
+      responses:
+        "200":
+          description: Bare JSON array of active products
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HatchProductDto"
+        "401":
+          description: Missing or expired Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  # --- Orders (Direct to Django Admin Invoices — No Manual WhatsApp Sharing) ---
+  /api/v1/orders:
+    get:
+      summary: List authenticated customer's orders, VAT payment requests, and statuses
+      description: |
+        No trailing slash. **MUST return a bare JSON array `[...]`** (NOT `{ "orders": [...] }`).
+        Powers **Market Tab 4 (My Orders)** and **Service → Orders**.
+        Refresh to check Admin confirmations ("Confirm order and request payment" in Django Admin → Invoices),
+        VAT totals, payment status, and receipt availability.
+      responses:
+        "200":
+          description: Bare JSON array of customer orders
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HatchOrderDto"
+        "401":
+          description: Missing or expired Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+    post:
+      summary: Create an order invoice (catalog item, custom unlisted part, or incubator trade-in/upgrade)
+      description: |
+        No trailing slash. **All orders go directly to Django Admin → Invoices/Orders** (manual WhatsApp sharing
+        has been removed from the Android app).
+        **Idempotency REQUIRED:** Upsert by `client_order_id` so offline retries never create duplicate invoices.
+        Supports 3 workflows without back-and-forth messaging:
+        1. **Catalog Order (`is_custom_part=false`, `is_trade_in=false`)** — links `product_id` / `item_name` and
+           optionally carries `machine_model`, `notes`, and uploaded machine/old-part photos via
+           `POST /api/v1/orders/{invoiceNumber}/media` (NO trailing slash).
+        2. **Custom / Unlisted Part Request (`is_custom_part=true`)** — supplies `custom_part_name`,
+           `custom_part_description`, `machine_model`, `machine_invoice`, quantity, delivery location,
+           followed by machine + broken-part photo uploads.
+        3. **Incubator Trade-In / Upgrade (`is_trade_in=true`)** — farmer submits old incubator
+           (`trade_in_brand_model`, `trade_in_capacity_eggs`, `trade_in_condition`, `trade_in_expected_value_ksh`,
+           optional target upgrade product) plus photo of old machine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateHatchOrderRequest"
+      responses:
+        "201":
+          description: Order invoice created (e.g., `KPS-00009`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HatchOrderDto"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  /api/v1/orders/{invoiceNumber}/media:
+    post:
+      summary: Upload machine picture and/or old part picture for an order invoice
+      description: |
+        **No trailing slash.** Multipart upload attached right after `POST /api/v1/orders` returns an `invoice_number`.
+        Captures machine nameplate/view and broken/old part picture upfront so staff match
+        the exact spare part or evaluate a trade-in on the first try.
+        Return valid absolute HTTPS URL, relative `/media/...` path, or `null` — never `"null"` string.
+      parameters:
+        - name: invoiceNumber
+          in: path
+          required: true
+          schema:
+            type: string
+            example: KPS-00009
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                machine_photo:
+                  type: string
+                  format: binary
+                  description: Photo of the incubator / machine (front or label)
+                old_part_photo:
+                  type: string
+                  format: binary
+                  description: Close-up photo of the broken or old part being replaced
+                caption:
+                  type: string
+                  description: Optional technician note or serial info
+      responses:
+        "200":
+          description: Media attached to order invoice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HatchOrderMediaResponse"
+
+  # --- Paid Receipts (M-Pesa or unique cash code e.g. CASH00009) ---
+  /api/v1/receipts/{invoiceNumber}:
+    get:
+      summary: Fetch paid receipt for an order invoice
+      description: |
+        Available after Admin records an M-Pesa transaction code or unique cash receipt code
+        (e.g. `CASH00009`) in Django Admin → Invoices payment field.
+      parameters:
+        - name: invoiceNumber
+          in: path
+          required: true
+          schema:
+            type: string
+            example: KPS-00009
+      responses:
+        "200":
+          description: Receipt details including VAT breakdown and payment reference
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HatchReceiptDto"
+        "404":
+          description: Invoice not paid or receipt not yet issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  # --- Brokered Marketplace Sync (Customer Items + VoltGo Official Incubators) ---
+  /api/v1/market/listings/:
+    get:
+      summary: Pull market listings (Tab 2 Farmers Market or Tab 3 My Postings)
+      description: |
+        **Trailing slash REQUIRED.** **MUST return a bare JSON array `[...]`**.
+        Strictly omit `seller_id`, `private_seller_name`, `private_seller_phone`, and `private_seller_email`.
+        - Without `?mine=true`: returns `ACTIVE` listings for **Tab 2 (Farmers Market)**.
+        - **CRITICAL — With `?mine=true`:** MUST return the authenticated farmer's own listings across
+          **ALL statuses** (`PENDING_VERIFICATION`, `ACTIVE`, `REJECTED`, `SOLD`) so **Tab 3 (My Postings)**
+          displays pending/rejected items and never makes them disappear after sync!
+        - Set `photo_url` to a valid HTTPS URL, relative `/media/...` path, or `null` (never `"null"`).
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/MarketCategory"
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [PENDING_VERIFICATION, ACTIVE, REJECTED, SOLD]
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Return only listings created or updated after this timestamp (incremental sync cursor)
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mine
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: When true, MUST return the authenticated farmer's own posts in ALL statuses (PENDING_VERIFICATION, ACTIVE, REJECTED, SOLD)
+      responses:
+        "200":
+          description: Bare JSON array of market listings (PII-stripped)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MarketListingDto"
+
+    post:
+      summary: Submit a customer-posted market item or official VoltGo incubator
+      description: |
+        **Trailing slash REQUIRED.** `category` is **required** and indexed on Django (`db_index=True`).
+        Every farmer submission **MUST** be saved in Django `/admin/market/` (**Waiting for approval** queue)
+        with `status: "PENDING_VERIFICATION"` and `is_verified_by_sv: false` — never auto-approved on the client.
+        When submitted by an Admin JWT (`is_sv_official=true`), Django may publish directly as `ACTIVE`
+        with `is_verified_by_sv=true` and `sv_display_label="VoltGo Official"`.
+        On error, return structured JSON `{ "errorCode", "message" }` with `400`/`401` so Android surfaces the exact error and allows **Retry Upload**.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMarketListingRequest"
+      responses:
+        "201":
+          description: Listing created / upserted (idempotent by client `id`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MarketListingDto"
+        "400":
+          description: Missing or invalid category / fields
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Missing or expired Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  /api/v1/market/listings/{listingId}/media/:
+    post:
+      summary: Upload photo for a market listing
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [photo]
+              properties:
+                photo:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Photo attached to listing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  photo_url: { type: string, nullable: true }
+                  photo: { type: string, nullable: true }
+                  message: { type: string }
+
+  /api/v1/market/listings/{listingId}/view/:
+    post:
+      summary: Atomically increment listing view count
+      description: Trailing slash REQUIRED.
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated view count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  view_count: { type: integer }
+
+  /api/v1/market/inquiries/:
+    post:
+      summary: Submit a brokered buyer order/inquiry for a Farmers Market listing (Tab 2)
+      description: |
+        **Trailing slash REQUIRED.** Creates a brokered inquiry/order linked to an `ACTIVE` listing.
+        Django **MUST** compute `gross_total_ksh`, `commission_rate_pct`, `commission_ksh`, and `seller_payout_ksh`
+        server-side from `AppConfig.commission_rate_pct` inside `transaction.atomic()`.
+        Idempotent upsert by client `id`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMarketInquiryRequest"
+      responses:
+        "201":
+          description: Brokered inquiry/order saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MarketInquiryDto"
+        "400":
+          description: Invalid listing or quantity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Listing not found or not ACTIVE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  /api/v1/admin/market/listings/:
+    get:
+      summary: "[Admin Only] Pull all customer & VoltGo market listings including private seller contacts"
+      description: |
+        Use this endpoint from Django Admin tools, BI scripts, or partner sync workers
+        to pull every submitted item indexed by `category`, `status`, and `?since=<ISO-8601>`.
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/MarketCategory"
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [PENDING_VERIFICATION, ACTIVE, REJECTED, SOLD]
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Full admin listing list (includes seller_id and private_seller_*)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminMarketListingDto"
+        "403":
+          description: Admin role required
+
+  /api/v1/admin/market/listings/{listingId}/verify/:
+    patch:
+      summary: "[Admin Only] Approve, verify, or reject a market listing"
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, is_verified_by_sv]
+              properties:
+                status: { type: string, enum: [ACTIVE, REJECTED, SOLD, PENDING_VERIFICATION] }
+                is_verified_by_sv: { type: boolean }
+      responses:
+        "200":
+          description: Updated listing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MarketListingDto"
+
+  # --- Bidirectional Thin-Node Sync ---
+  /api/v1/sync/pull/:
+    get:
+      summary: Pull updated config, catalog, market listings, KPLC notices, and saved farmer records
+      description: Trailing slash REQUIRED.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Incremental sync snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncPullResponse"
+
+  /api/v1/sync/push/:
+    post:
+      summary: Push offline-queued farmer records (max 500 per list)
+      description: |
+        **Trailing slash REQUIRED.** Every record carries a permanent unique `id`.
+        Note: Real shop purchases go through `POST /api/v1/orders` (not `service_orders`),
+        and market listings go through `POST /api/v1/market/listings/`.
+        Android marks a record synced **only** if its 0-based array index is NOT listed in `rejected_positions[listName]`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncPushRequest"
+      responses:
+        "200":
+          description: Accepted counts, 0-based rejected_positions map, and server_time cursor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncPushResponse"
+
+  # --- KPLC Scheduled Power Interruption Polling ---
+  /api/v1/kplc/regions:
+    get:
+      summary: List KPLC operating regions and covered counties/towns
+      description: No trailing slash.
+      security: []
+      responses:
+        "200":
+          description: List of KPLC regions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KplcRegionsResponse"
+
+  /api/v1/kplc/interruptions:
+    get:
+      summary: Poll daily KPLC scheduled power interruptions for a region/town
+      description: No trailing slash. Accepts `notices` or `interruptions` array key.
+      parameters:
+        - name: region
+          in: query
+          required: true
+          schema:
+            type: string
+            example: central_rift
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+            example: "2026-12-27"
+        - name: town
+          in: query
+          required: false
+          schema:
+            type: string
+            example: Nakuru
+      responses:
+        "200":
+          description: Scheduled power interruption notices parsed from official KPLC PDFs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KplcInterruptionsResponse"
+        "404":
+          description: Unknown region
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
+  # --- Poultry & VoltGo News Feed ---
+  /api/v1/news:
+    get:
+      summary: List VoltGo updates, poultry tips, and announcements
+      description: |
+        No trailing slash. **MUST return a bare JSON array `[...]`**.
+        Return valid absolute HTTPS URL, relative `/media/...` path, or `null` for `image_url`/`image`.
+      security: []
+      responses:
+        "200":
+          description: Bare JSON array of news items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NewsItemDto"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    HatchProductDto:
+      type: object
+      properties:
+        id: { type: string, nullable: true, example: "prod_xm18" }
+        code: { type: string, nullable: true, example: "P28", description: "Fallback ID alias if id is omitted" }
+        category:
+          type: string
+          nullable: true
+          description: "Normalized category: INCUBATOR, SPARE_PART, DRINKERS_FEEDERS, FEEDS, POULTRY_EQUIPMENT, BACKUP_POWER, EGGS, TECHNICIAN. Android also maps keywords flexibly."
+          example: SPARE_PART
+        name: { type: string, nullable: true, example: "XM-18 Digital Controller" }
+        sw_name: { type: string, nullable: true, example: "Controller ya Kidijitali (XM-18)" }
+        description: { type: string, nullable: true }
+        unit_label: { type: string, nullable: true, example: unit }
+        price_ksh: { type: integer, nullable: true, example: 3500 }
+        price: { type: number, nullable: true, example: 3500.0, description: "Fallback price alias if price_ksh is omitted" }
+        stock_qty: { type: integer, nullable: true, example: 12 }
+        is_active: { type: boolean, nullable: true, default: true }
+        is_backup_power: { type: boolean, nullable: true, default: false }
+        is_poultry: { type: boolean, nullable: true, default: true, description: "Items with is_poultry=false AND is_backup_power=false are hidden" }
+        image_url: { type: string, nullable: true, description: "HTTPS URL, relative /media/... path, or null (never literal 'null')" }
+        image: { type: string, nullable: true }
+        photo_url: { type: string, nullable: true }
+        photo: { type: string, nullable: true }
+        thumbnail_url: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    CreateHatchOrderRequest:
+      type: object
+      required: [client_order_id, order_type, item_name, quantity, phone, location]
+      properties:
+        client_order_id: { type: string, example: "o_a1b2c3d4e5f6", description: "REQUIRED for idempotent upsert on retries" }
+        product_id: { type: string, nullable: true }
+        order_type:
+          type: string
+          enum: [INCUBATOR, SPARE_PART, DRINKERS_FEEDERS, FEEDS, POULTRY_EQUIPMENT, BACKUP_POWER, EGGS, TECHNICIAN]
+        item_name: { type: string, example: "XM-18 Digital Controller" }
+        quantity: { type: integer, minimum: 1, example: 1 }
+        unit_price_ksh: { type: integer, minimum: 0, example: 3500 }
+        phone: { type: string, example: "0712345678" }
+        location: { type: string, example: "Nakuru Town" }
+        machine_invoice: { type: string, nullable: true, example: "KPS-00004" }
+        machine_model: { type: string, nullable: true, example: "SV-528 Solar Dual" }
+        notes: { type: string, nullable: true }
+        is_custom_part: { type: boolean, default: false }
+        custom_part_name: { type: string, nullable: true }
+        custom_part_description: { type: string, nullable: true }
+        is_trade_in: { type: boolean, default: false }
+        trade_in_brand_model: { type: string, nullable: true, example: "Local 96-Egg Cabinet" }
+        trade_in_capacity_eggs: { type: integer, nullable: true, example: 96 }
+        trade_in_condition:
+          type: string
+          nullable: true
+          enum: [EXCELLENT, GOOD, NEEDS_REPAIR, SCRAP]
+        trade_in_expected_value_ksh: { type: integer, nullable: true, example: 12000 }
+        has_machine_photo: { type: boolean, default: false }
+        has_old_part_photo: { type: boolean, default: false }
+
+    HatchOrderDto:
+      type: object
+      properties:
+        id: { type: string }
+        client_order_id: { type: string, nullable: true, example: "o_a1b2c3d4e5f6" }
+        invoice_number: { type: string, nullable: true, example: "KPS-00009" }
+        order_type: { type: string, nullable: true }
+        item_name: { type: string, nullable: true }
+        quantity: { type: integer, nullable: true }
+        unit_price_ksh: { type: integer, nullable: true }
+        subtotal_ksh: { type: integer, nullable: true }
+        vat_amount_ksh: { type: integer, nullable: true, example: 560 }
+        grand_total_ksh: { type: integer, nullable: true, example: 4060 }
+        status:
+          type: string
+          nullable: true
+          description: "e.g. PENDING, AWAITING_QUOTE, CONFIRMED, PAYMENT_REQUESTED, PAID, DELIVERED, CANCELLED"
+        payment_request_msg: { type: string, nullable: true }
+        payment_ref: { type: string, nullable: true, example: "CASH00009" }
+        machine_model: { type: string, nullable: true }
+        machine_photo_url: { type: string, nullable: true }
+        old_part_photo_url: { type: string, nullable: true }
+        is_custom_part: { type: boolean, nullable: true, default: false }
+        custom_part_description: { type: string, nullable: true }
+        is_trade_in: { type: boolean, nullable: true, default: false }
+        trade_in_brand_model: { type: string, nullable: true }
+        trade_in_capacity_eggs: { type: integer, nullable: true }
+        trade_in_condition: { type: string, nullable: true }
+        trade_in_expected_value_ksh: { type: integer, nullable: true }
+        phone: { type: string, nullable: true }
+        location: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    HatchOrderMediaResponse:
+      type: object
+      properties:
+        invoice_number: { type: string }
+        machine_photo_url: { type: string, nullable: true }
+        old_part_photo_url: { type: string, nullable: true }
+        message: { type: string }
+
+    HatchReceiptLineItemDto:
+      type: object
+      properties:
+        name: { type: string }
+        quantity: { type: integer }
+        unit_price_ksh: { type: integer }
+        line_total_ksh: { type: integer }
+
+    HatchReceiptDto:
+      type: object
+      required: [invoice_number, payment_ref, grand_total_ksh]
+      properties:
+        invoice_number: { type: string, example: "KPS-00009" }
+        receipt_number: { type: string, nullable: true, example: "RCT-00009" }
+        customer_name: { type: string, nullable: true }
+        customer_phone: { type: string, nullable: true }
+        payment_method: { type: string, example: "MPESA" }
+        payment_ref: { type: string, example: "CASH00009" }
+        subtotal_ksh: { type: integer, example: 3500 }
+        vat_amount_ksh: { type: integer, example: 560 }
+        grand_total_ksh: { type: integer, example: 4060 }
+        paid_at: { type: string, format: date-time, nullable: true }
+        status: { type: string, example: "PAID" }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/HatchReceiptLineItemDto"
+
+    KplcRegionDto:
+      type: object
+      properties:
+        id: { type: string, example: central_rift }
+        name: { type: string, example: Central Rift }
+        counties:
+          type: array
+          items: { type: string }
+        major_towns: { type: string, example: "Nakuru, Naivasha, Gilgil" }
+        official_url: { type: string }
+        tracker_url: { type: string }
+
+    KplcRegionsResponse:
+      type: object
+      properties:
+        regions:
+          type: array
+          items:
+            $ref: "#/components/schemas/KplcRegionDto"
+
+    KplcInterruptionNoticeDto:
+      type: object
+      properties:
+        id: { type: string }
+        region: { type: string }
+        county: { type: string }
+        area: { type: string }
+        disruption_date: { type: string, example: "2026-12-27" }
+        date: { type: string, description: "Alias for disruption_date" }
+        time_window: { type: string, example: "09:00 - 17:00" }
+        start_time: { type: string }
+        end_time: { type: string }
+        duration_minutes: { type: integer, default: 480 }
+        affected_locations: { type: string }
+        affected_areas:
+          type: array
+          items: { type: string }
+        advice_note: { type: string }
+        source_pdf_name: { type: string }
+
+    KplcInterruptionsResponse:
+      type: object
+      properties:
+        region: { type: string }
+        date: { type: string, format: date }
+        source_pdf_url: { type: string, nullable: true }
+        notices:
+          type: array
+          items:
+            $ref: "#/components/schemas/KplcInterruptionNoticeDto"
+        interruptions:
+          type: array
+          description: "Fallback alias if notices is omitted"
+          items:
+            $ref: "#/components/schemas/KplcInterruptionNoticeDto"
+
+    NewsItemDto:
+      type: object
+      properties:
+        id: { type: string, nullable: true }
+        title: { type: string, nullable: true }
+        summary: { type: string, nullable: true }
+        body: { type: string, nullable: true }
+        content: { type: string, nullable: true }
+        category: { type: string, nullable: true }
+        image_url: { type: string, nullable: true, description: "HTTPS URL, relative /media/... path, or null" }
+        image: { type: string, nullable: true }
+        url: { type: string, nullable: true }
+        link_url: { type: string, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+
+    WhatsappOtpRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone: { type: string, example: "+254712345678" }
+        device_id: { type: string, example: "node_a1b2c3d4" }
+        deviceIdCamel: { type: string, description: "Compatibility alias sent by Android" }
+
+    WhatsappOtpRequestResponse:
+      type: object
+      properties:
+        challenge_id: { type: string }
+        challengeId: { type: string, description: "CamelCase alias accepted" }
+        message: { type: string, example: "Verification code sent to WhatsApp." }
+        detail: { type: string, description: "DRF alias accepted" }
+        expires_in_seconds: { type: integer, example: 300 }
+        expiresInSeconds: { type: integer, example: 300 }
+
+    WhatsappOtpVerifyRequest:
+      type: object
+      required: [challenge_id, code]
+      properties:
+        challenge_id: { type: string }
+        code: { type: string, example: "482910" }
+        phone: { type: string, example: "+254712345678" }
+        device_id: { type: string, example: "node_a1b2c3d4" }
+        display_name:
+          type: string
+          description: "Blank string for existing-user OTP login (MUST NOT overwrite saved profile); populated for new accounts."
+        county:
+          type: string
+          description: "Blank string for existing-user OTP login (MUST NOT overwrite saved profile); populated for new accounts."
+        farm_name: { type: string, description: "Optional for new accounts" }
+
+    PhoneInvoiceLoginRequest:
+      type: object
+      deprecated: true
+      required: [phone, invoice_number]
+      properties:
+        phone: { type: string, example: "+254712345678" }
+        invoice_number: { type: string, example: "KPS-00009" }
+        whatsappPhone: { type: string }
+        invoiceOrPasscode: { type: string }
+        deviceId: { type: string, nullable: true }
+
+    AuthSessionResponse:
+      type: object
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        access: { type: string, description: "SimpleJWT alias" }
+        refresh: { type: string, description: "SimpleJWT alias" }
+        farmerId: { type: string }
+        customer_name: { type: string }
+        displayName: { type: string }
+        phone: { type: string }
+        verifiedInvoice: { type: string, nullable: true }
+        expires_in_seconds: { type: integer, example: 2592000, description: "Capped at 30 days (2,592,000s)" }
+        expires_at: { type: string, format: date-time, description: "ISO-8601 expiry timestamp (30 days from verification)" }
+
+    PasskeyChallengeRequest:
+      type: object
+      deprecated: true
+      required: [whatsappPhone, deviceId]
+      properties:
+        whatsappPhone: { type: string }
+        deviceId: { type: string }
+
+    PasskeyChallengeResponse:
+      type: object
+      deprecated: true
+      required: [challengeId, challengeBase64Url, rpId, timeoutMs]
+      properties:
+        challengeId: { type: string }
+        challengeBase64Url: { type: string }
+        rpId: { type: string }
+        timeoutMs: { type: integer }
+
+    PasskeyVerifyRequest:
+      type: object
+      deprecated: true
+      required: [challengeId, credentialIdBase64Url, authenticatorDataBase64Url, clientDataJsonBase64Url, signatureBase64Url]
+      properties:
+        challengeId: { type: string }
+        credentialIdBase64Url: { type: string }
+        authenticatorDataBase64Url: { type: string }
+        clientDataJsonBase64Url: { type: string }
+        signatureBase64Url: { type: string }
+
+    TokenRefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+        refresh: { type: string, description: "SimpleJWT alias" }
+        deviceId: { type: string, nullable: true }
+
+    MarketCategory:
+      type: string
+      enum: [INCUBATOR, CHICKS, EGGS, BIRDS, DRINKERS_FEEDERS, FEED, EQUIPMENT, PRODUCE]
+      description: |
+        Canonical market category indexed on Django (`db_index=True`).
+        UI labels: `FEED` = "Feeds", `EQUIPMENT` = "Poultry Gear", `DRINKERS_FEEDERS` = "Drinkers & Feeders".
+
+    CreateMarketListingRequest:
+      type: object
+      required: [id, title, category, price_ksh, county]
+      properties:
+        id: { type: string, example: "m_a1b2c3d4e5f6" }
+        title: { type: string, example: "SV-528 Dual-Power Incubator" }
+        category:
+          $ref: "#/components/schemas/MarketCategory"
+        price_ksh: { type: integer, minimum: 1, example: 65000 }
+        unit: { type: string, example: "unit" }
+        county: { type: string, example: "Nakuru" }
+        description: { type: string }
+        status: { type: string, enum: [PENDING_VERIFICATION, ACTIVE, REJECTED, SOLD], default: PENDING_VERIFICATION }
+        is_sv_official: { type: boolean, default: false }
+        sv_display_label: { type: string, example: "VoltGo Verified Seller" }
+        is_free_quota_slot: { type: boolean, default: true }
+        listing_fee_ref: { type: string, nullable: true }
+        private_seller_name: { type: string, nullable: true }
+        private_seller_phone: { type: string, nullable: true }
+        private_seller_email: { type: string, nullable: true }
+
+    MarketListingDto:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        category:
+          $ref: "#/components/schemas/MarketCategory"
+        price_ksh: { type: integer }
+        unit: { type: string }
+        county: { type: string }
+        description: { type: string, nullable: true }
+        photo_url: { type: string, nullable: true, description: "HTTPS URL, relative /media/... path, or null (never 'null' string)" }
+        photo: { type: string, nullable: true }
+        image_url: { type: string, nullable: true }
+        image: { type: string, nullable: true }
+        status: { type: string, nullable: true, enum: [PENDING_VERIFICATION, ACTIVE, REJECTED, SOLD] }
+        is_verified_by_sv: { type: boolean, nullable: true }
+        is_sv_official: { type: boolean, nullable: true }
+        sv_display_label: { type: string, nullable: true }
+        view_count: { type: integer, nullable: true }
+        is_free_quota_slot: { type: boolean, nullable: true }
+        listing_fee_ref: { type: string, nullable: true }
+        seller_has_private_contact: { type: boolean, nullable: true }
+        is_mine: { type: boolean, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    CreateMarketInquiryRequest:
+      type: object
+      required: [id, listing_id, buyer_name, buyer_phone, buyer_location, quantity]
+      properties:
+        id: { type: string, example: "inq_1234567890" }
+        listing_id: { type: string, example: "m_a1b2c3d4e5f6" }
+        buyer_name: { type: string, example: "Peter K." }
+        buyer_phone: { type: string, example: "0722000111" }
+        buyer_location: { type: string, example: "Thika" }
+        quantity: { type: integer, minimum: 1, example: 10 }
+        notes: { type: string, example: "Need delivery this Friday." }
+
+    MarketInquiryDto:
+      type: object
+      properties:
+        id: { type: string }
+        listing_id: { type: string }
+        listing_title: { type: string }
+        listing_price_ksh: { type: integer }
+        buyer_name: { type: string }
+        buyer_phone: { type: string }
+        buyer_location: { type: string }
+        quantity: { type: integer }
+        gross_total_ksh: { type: integer }
+        commission_rate_pct: { type: integer }
+        commission_ksh: { type: integer }
+        seller_payout_ksh: { type: integer }
+        notes: { type: string }
+        status: { type: string, enum: [NEW, CONTACTED, PAYMENT_PENDING, PAID, DELIVERED, CANCELLED] }
+        mpesa_receipt: { type: string }
+
+    SyncPullResponse:
+      type: object
+      properties:
+        server_time: { type: string, format: date-time }
+        config: { type: object, nullable: true }
+        catalog:
+          type: array
+          items: { $ref: "#/components/schemas/HatchProductDto" }
+        market_listings:
+          type: array
+          items: { $ref: "#/components/schemas/MarketListingDto" }
+        kplc_notices:
+          type: array
+          items: { type: object }
+        batches: { type: array, items: { type: object } }
+        power_logs: { type: array, items: { type: object } }
+        repair_requests: { type: array, items: { type: object } }
+        service_orders: { type: array, items: { type: object } }
+        market_inquiries: { type: array, items: { type: object } }
+
+    SyncPushRequest:
+      type: object
+      required: [node_id]
+      properties:
+        node_id: { type: string, example: "node_a1b2c3d4" }
+        batches: { type: array, maxItems: 500, items: { type: object } }
+        power_logs: { type: array, maxItems: 500, items: { type: object } }
+        repair_requests: { type: array, maxItems: 500, items: { type: object } }
+        service_orders:
+          type: array
+          maxItems: 500
+          description: "Service/log records only — real purchases MUST use POST /api/v1/orders"
+          items: { type: object }
+        market_inquiries: { type: array, maxItems: 500, items: { type: object } }
+
+    SyncPushResponse:
+      type: object
+      required: [accepted, rejected_positions, server_time]
+      properties:
+        accepted:
+          type: object
+          additionalProperties: { type: integer }
+          example: { batches: 2, power_logs: 1, repair_requests: 0, service_orders: 0, market_inquiries: 1 }
+        rejected_positions:
+          type: object
+          description: "Map of list name to 0-based indices of records rejected by Django"
+          additionalProperties:
+            type: array
+            items: { type: integer }
+          example: { batches: [], power_logs: [2], repair_requests: [], service_orders: [], market_inquiries: [] }
+        server_time: { type: string, format: date-time }
+
+    AdminMarketListingDto:
+      allOf:
+        - $ref: "#/components/schemas/MarketListingDto"
+        - type: object
+          properties:
+            seller_id: { type: string }
+            private_seller_name: { type: string }
+            private_seller_phone: { type: string }
+            private_seller_email: { type: string }
+
+    ApiErrorResponse:
+      type: object
+      required: [errorCode, message]
+      properties:
+        errorCode: { type: string }
+        message: { type: string }
+        detail: { type: string, nullable: true, description: "Standard DRF error alias" }
+        retryAfterSeconds: { type: integer, nullable: true }

@@ -1,0 +1,6 @@
+{
+  "name": "Linda Mayai Incubator App",
+  "description": "Linda Mayai Incubator App by Eng John Kuira, VoltGo Team (VoltGo Systems) — offline-first egg incubation tracker, repeating milestone alarms, AI hatch advisor, repair & parts service, farmer marketplace, and KPLC outage alerts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
